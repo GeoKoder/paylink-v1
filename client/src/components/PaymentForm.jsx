@@ -1,10 +1,50 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { socket } from '../socket';
+
+// Give up waiting on the live update after this long; M-Pesa may still confirm later.
+const AWAIT_TIMEOUT_MS = 120000;
 
 export default function PaymentForm({ amount, description, linkSlug }) {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [paymentId, setPaymentId] = useState(null);
+  const [awaiting, setAwaiting] = useState(false);
+
+  // Live status from the server over Socket.IO, replacing the old polling loop.
+  useEffect(() => {
+    if (!paymentId) return undefined;
+
+    const watch = () => socket.emit('watch-payment', paymentId);
+    const onStatus = (data) => {
+      setAwaiting(false);
+      setPaymentId(null);
+      if (data.status === 'completed') {
+        setMessage(`Payment confirmed${data.mpesaReceiptNumber ? ` · Receipt ${data.mpesaReceiptNumber}` : ''}.`);
+      } else if (data.status === 'failed') {
+        setMessage('');
+        setError(data.reason || 'The payment was not completed. You can try again.');
+      }
+    };
+    const timeout = setTimeout(() => {
+      setAwaiting(false);
+      setPaymentId(null);
+      setMessage('Your payment prompt was sent. It is still processing; this page will not mark it paid until M‑Pesa confirms it.');
+    }, AWAIT_TIMEOUT_MS);
+
+    socket.on('connect', watch);
+    socket.on('payment-status', onStatus);
+    socket.connect();
+    if (socket.connected) watch();
+
+    return () => {
+      clearTimeout(timeout);
+      socket.off('connect', watch);
+      socket.off('payment-status', onStatus);
+      socket.disconnect();
+    };
+  }, [paymentId]);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -32,22 +72,8 @@ export default function PaymentForm({ amount, description, linkSlug }) {
       }
 
       setMessage('Payment prompt sent. Check your phone and enter your M‑Pesa PIN to approve.');
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        const statusResponse = await fetch(`/api/payments/${result.data.paymentId}`);
-        const statusResult = await statusResponse.json();
-        if (!statusResponse.ok || !statusResult.success) continue;
-        if (statusResult.data.status === 'completed') {
-          setMessage(`Payment confirmed${statusResult.data.mpesaReceiptNumber ? ` · Receipt ${statusResult.data.mpesaReceiptNumber}` : ''}.`);
-          return;
-        }
-        if (statusResult.data.status === 'failed') {
-          setError(statusResult.data.resultDesc || 'The payment was not completed. You can try again.');
-          setMessage('');
-          return;
-        }
-      }
-      setMessage('Your payment prompt was sent. It is still processing; this page will not mark it paid until M‑Pesa confirms it.');
+      setAwaiting(true);
+      setPaymentId(result.data.paymentId);
     } catch (requestError) {
       setError(requestError.message || 'Could not connect to the payment service. Please try again.');
     } finally {
@@ -82,9 +108,9 @@ export default function PaymentForm({ amount, description, linkSlug }) {
           {error && <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{error}</p>}
           {message && <p role="status" className="rounded-xl border border-lime/20 bg-lime/10 px-4 py-3 text-sm leading-5 text-lime">{message}</p>}
 
-          <button type="submit" disabled={loading} className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-4 py-3.5 font-semibold text-ink transition hover:bg-lime-dark disabled:cursor-wait disabled:opacity-60">
-            {loading ? 'Sending request…' : `Pay ${Number(amount).toLocaleString('en-KE')} KES`}
-            {!loading && <span aria-hidden="true">↗</span>}
+            <button type="submit" disabled={loading || awaiting} className="flex w-full items-center justify-center gap-2 rounded-xl bg-lime px-4 py-3.5 font-semibold text-ink transition hover:bg-lime-dark disabled:cursor-wait disabled:opacity-60">
+              {loading ? 'Sending request…' : awaiting ? 'Waiting for M‑Pesa…' : `Pay ${Number(amount).toLocaleString('en-KE')} KES`}
+              {!loading && !awaiting && <span aria-hidden="true">↗</span>}
           </button>
           <p className="text-center text-xs text-muted">Your payment is processed securely through M‑Pesa.</p>
         </form>

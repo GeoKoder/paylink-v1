@@ -1,13 +1,16 @@
 import "dotenv/config";
+import http from "node:http";
 import express from "express";
-import { PrismaClient } from "@prisma/client";
-import { initiateSTKPush } from "./mpesa.js";
+import { prisma } from "./db.js";
+import { setupRealtime } from "./realtime.js";
+import paymentRoutes from "./routes/payments.js";
 
 const app = express();
-const prisma = new PrismaClient();
 const port = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: "100kb" }));
+
+app.use("/api", paymentRoutes);
 
 // Create a payment link
 app.post("/api/links", async (req, res) => {
@@ -66,197 +69,6 @@ app.post("/api/links", async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-app.post("/api/mpesa/stkpush", async (req, res) => {
-  try {
-    const { phoneNumber, linkSlug } = req.body;
-
-    if (typeof phoneNumber !== "string" || !phoneNumber.trim()) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Phone number is required." });
-    }
-    if (typeof linkSlug !== "string" || !linkSlug.trim()) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Payment link is required." });
-    }
-
-    // Format phone number
-    let formattedPhone = String(phoneNumber).trim();
-    if (formattedPhone.startsWith("0"))
-      formattedPhone = "254" + formattedPhone.substring(1);
-    if (formattedPhone.startsWith("+"))
-      formattedPhone = formattedPhone.substring(1);
-
-    if (!/^254[17]\d{8}$/.test(formattedPhone)) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Invalid phone number." });
-    }
-
-    const link = await prisma.paymentLink.findUnique({
-      where: { slug: linkSlug },
-    });
-    if (!link) {
-      return res
-        .status(404)
-        .json({ success: false, error: "Payment link not found." });
-    }
-    if (!link.active) {
-      return res
-        .status(410)
-        .json({
-          success: false,
-          error: "This payment link is no longer active.",
-        });
-    }
-
-    const accountReference = link.slug.slice(0, 12);
-    const transactionDesc = link.description.slice(0, 13);
-
-    const result = await initiateSTKPush({
-      phoneNumber: formattedPhone,
-      amount: Math.round(link.amount),
-      accountReference,
-      transactionDesc,
-    });
-
-    const payment = await prisma.payment.create({
-      data: {
-        checkoutRequestId: result.CheckoutRequestID,
-        merchantRequestId: result.MerchantRequestID,
-        phoneNumber: formattedPhone,
-        amount: link.amount,
-        accountReference,
-        transactionDesc,
-        status: "pending",
-        paymentLinkId: link.id,
-      },
-    });
-
-    res.json({
-      success: true,
-      message: "STK Push sent. Check your phone.",
-      data: {
-        paymentId: payment.id,
-        checkoutRequestId: result.CheckoutRequestID,
-      },
-    });
-  } catch (error) {
-    console.error("STK Push error:", error.message);
-    const isConfigError = /not configured|MPESA_ENV|MPESA_CALLBACK_URL/.test(
-      error.message,
-    );
-    res
-      .status(isConfigError ? 503 : 502)
-      .json({ success: false, error: error.message });
-  }
-});
-
-// Daraja calls this after the customer completes, cancels, or times out an STK prompt.
-app.post("/api/mpesa/callback", async (req, res) => {
-  try {
-    const callback = req.body?.Body?.stkCallback;
-    if (
-      !callback?.CheckoutRequestID ||
-      !Number.isInteger(Number(callback.ResultCode))
-    ) {
-      return res
-        .status(400)
-        .json({ success: false, error: "Invalid M-Pesa callback payload." });
-    }
-
-    const payment = await prisma.payment.findUnique({
-      where: { checkoutRequestId: callback.CheckoutRequestID },
-    });
-    if (!payment) {
-      console.warn(
-        `Ignoring callback for unknown checkout request ${callback.CheckoutRequestID}`,
-      );
-      return res.json({ success: true, message: "Callback received." });
-    }
-    if (payment.status !== "pending") {
-      return res.json({
-        success: true,
-        message: "Callback already processed.",
-      });
-    }
-
-    const items = callback.CallbackMetadata?.Item || [];
-    const metadata = Object.fromEntries(
-      items.map(({ Name, Value }) => [Name, Value]),
-    );
-    const resultCode = Number(callback.ResultCode);
-    const callbackAmount =
-      metadata.Amount === undefined ? null : Number(metadata.Amount);
-    const callbackPhone =
-      metadata.PhoneNumber === undefined ? null : String(metadata.PhoneNumber);
-    const amountMatches =
-      callbackAmount !== null && callbackAmount === payment.amount;
-    const phoneMatches =
-      callbackPhone === null || callbackPhone === payment.phoneNumber;
-    const receipt = metadata.MpesaReceiptNumber
-      ? String(metadata.MpesaReceiptNumber)
-      : null;
-    const completed =
-      resultCode === 0 && amountMatches && phoneMatches && Boolean(receipt);
-    const failureReason =
-      resultCode !== 0
-        ? callback.ResultDesc || "Payment was not completed."
-        : !amountMatches
-          ? "Callback amount did not match the payment amount."
-          : !phoneMatches
-            ? "Callback phone number did not match the payment phone number."
-            : "Successful callback did not include an M-Pesa receipt.";
-
-    await prisma.payment.updateMany({
-      where: { id: payment.id, status: "pending" },
-      data: {
-        status: completed ? "completed" : "failed",
-        resultCode: completed ? resultCode : resultCode === 0 ? -1 : resultCode,
-        resultDesc: completed
-          ? callback.ResultDesc || "Payment completed."
-          : failureReason,
-        mpesaReceiptNumber: completed ? receipt : null,
-        transactionDate:
-          completed && metadata.TransactionDate
-            ? String(metadata.TransactionDate)
-            : null,
-      },
-    });
-
-    return res.json({ success: true, message: "Callback processed." });
-  } catch (error) {
-    console.error("M-Pesa callback error:", error.message);
-    return res
-      .status(500)
-      .json({ success: false, error: "Could not process M-Pesa callback." });
-  }
-});
-
-app.get("/api/payments/:id", async (req, res) => {
-  try {
-    const payment = await prisma.payment.findUnique({
-      where: { id: req.params.id },
-      select: {
-        id: true,
-        status: true,
-        resultDesc: true,
-        mpesaReceiptNumber: true,
-      },
-    });
-    if (!payment)
-      return res
-        .status(404)
-        .json({ success: false, error: "Payment not found." });
-    return res.json({ success: true, data: payment });
-  } catch (error) {
-    return res
-      .status(500)
-      .json({ success: false, error: "Could not check payment status." });
   }
 });
 
@@ -343,12 +155,16 @@ function generateRandomSlug() {
   return slug;
 }
 
-const server = app.listen(port, () => {
+// Socket.IO shares the HTTP server, so it has to be attached before listening.
+const httpServer = http.createServer(app);
+const io = setupRealtime(httpServer);
+
+httpServer.listen(port, () => {
   console.log(`PayLink API listening on port ${port}`);
 });
 
 async function shutdown() {
-  server.close(async () => {
+  io.close(async () => {
     await prisma.$disconnect();
     process.exit(0);
   });
