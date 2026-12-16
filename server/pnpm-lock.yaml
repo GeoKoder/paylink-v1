@@ -194,6 +194,9 @@ importers:
       express:
         specifier: ^5.1.0
         version: 5.3.0(supports-color@5.5.0)
+      nodemailer:
+        specifier: ^10.6.7
+        version: 10.6.7
       socket.io:
         specifier: ^4.8.4
         version: 4.8.4(supports-color@5.5.0)
@@ -573,6 +576,10 @@ packages:
 
   node-fetch-native@1.6.7:
     resolution: {integrity: sha512-g9yhqoedzIUm0nTnTqAQvueMPVOuIY16bqgAJJC8XOOubYFNwz6IER9qs0Gq2Xd0+CecCKFjtdDTMA4u4xG06Q==}
+
+  nodemailer@10.6.7:
+    resolution: {integrity: sha512-oM3qCUHeOdWD7Y88IymeI/zl33dbg585hKl49e1inGhb5Z9fSOGSdrXXTCkbw6389t6Dhwf369nyF1z2tGnvLQ==}
+    engines: {node: '>=20.0.0'}
 
   nodemon@3.1.14:
     resolution: {integrity: sha512-jakjZi93UtB3jHMWsXL68FXSAosbLfY0In5gtKq3niLSkrWznrVBzXFNOEMJUfc9+Ke7SHWoAZsiMkNP3vq6Jw==}
@@ -1173,6 +1180,8 @@ snapshots:
       content-type: 2.1.0
 
   node-fetch-native@1.6.7: {}
+
+  nodemailer@10.6.7: {}
 
   nodemon@3.1.14:
     dependencies:

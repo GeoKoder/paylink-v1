@@ -37,6 +37,8 @@ model Payment {
   resultDesc         String?
   mpesaReceiptNumber String?
   transactionDate    String?
+  payerEmail         String?
+  paidAt             DateTime?
   paymentLink        PaymentLink? @relation(fields: [paymentLinkId], references: [id])
   paymentLinkId      String?
   createdAt          DateTime     @default(now())

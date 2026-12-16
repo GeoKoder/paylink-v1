@@ -1,13 +1,15 @@
 import express from "express";
 import { prisma } from "../db.js";
 import { initiateSTKPush } from "../mpesa.js";
-import { emitPaymentStatus, paymentStatusPayload } from "../realtime.js";
+import { notifyPaymentOutcome } from "../services/paymentOutcome.js";
 
 const router = express.Router();
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 router.post("/mpesa/stkpush", async (req, res) => {
   try {
-    const { phoneNumber, linkSlug } = req.body;
+    const { phoneNumber, linkSlug, payerEmail } = req.body;
 
     if (typeof phoneNumber !== "string" || !phoneNumber.trim()) {
       return res
@@ -31,6 +33,14 @@ router.post("/mpesa/stkpush", async (req, res) => {
       return res
         .status(400)
         .json({ success: false, error: "Invalid phone number." });
+    }
+
+    const email =
+      typeof payerEmail === "string" ? payerEmail.trim() : "";
+    if (email && (email.length > 254 || !EMAIL_PATTERN.test(email))) {
+      return res
+        .status(400)
+        .json({ success: false, error: "Invalid email address." });
     }
 
     const link = await prisma.paymentLink.findUnique({
@@ -69,6 +79,7 @@ router.post("/mpesa/stkpush", async (req, res) => {
         accountReference,
         transactionDesc,
         status: "pending",
+        payerEmail: email || null,
         paymentLinkId: link.id,
       },
     });
@@ -161,14 +172,14 @@ router.post("/mpesa/callback", async (req, res) => {
           completed && metadata.TransactionDate
             ? String(metadata.TransactionDate)
             : null,
+        paidAt: completed ? new Date() : null,
       },
     });
 
     if (updated.count === 1) {
-      const latest = await prisma.payment.findUnique({
-        where: { id: payment.id },
-      });
-      emitPaymentStatus(payment.id, paymentStatusPayload(latest));
+      notifyPaymentOutcome(payment.id).catch((error) =>
+        console.error("Payment outcome error:", error.message),
+      );
     }
 
     return res.json({ success: true, message: "Callback processed." });
