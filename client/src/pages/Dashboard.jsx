@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import PaymentsChart from '../components/PaymentsChart';
 
 const money = (value) => `KES ${Number(value || 0).toLocaleString('en-KE')}`;
 
@@ -43,6 +44,8 @@ export default function Dashboard() {
           <p className={`text-3xl font-semibold tracking-tight ${card.highlight ? 'text-lime' : 'text-white'}`}>{card.value}</p><p className="mt-2 text-xs text-muted">{card.detail}</p>
         </div>)}
       </section>
+
+      <PaymentsChart />
 
       <section className="overflow-hidden rounded-2xl border border-white/5 bg-panel">
         <div className="flex items-center justify-between border-b border-white/5 px-5 py-5 sm:px-6"><div><h2 className="font-semibold">Payment links</h2><p className="mt-1 text-sm text-muted">Your recently created links</p></div><span className="rounded-full bg-white/5 px-3 py-1 text-xs text-muted">{links.length} total</span></div>
