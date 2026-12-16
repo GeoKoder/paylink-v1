@@ -4,6 +4,7 @@ import express from "express";
 import { prisma } from "./db.js";
 import { setupRealtime } from "./realtime.js";
 import paymentRoutes from "./routes/payments.js";
+import notificationRoutes from "./routes/notifications.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 3000;
@@ -11,6 +12,7 @@ const port = Number(process.env.PORT) || 3000;
 app.use(express.json({ limit: "100kb" }));
 
 app.use("/api", paymentRoutes);
+app.use("/api", notificationRoutes);
 
 // Create a payment link
 app.post("/api/links", async (req, res) => {

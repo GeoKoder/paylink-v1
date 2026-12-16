@@ -8,6 +8,9 @@ import {
 import CreateLink from "./pages/CreateLink";
 import PayPage from "./pages/PayPage";
 import Dashboard from "./pages/Dashboard";
+import { NotificationProvider } from "./context/NotificationContext";
+import NotificationBell from "./components/NotificationBell";
+import ToastNotification from "./components/ToastNotification";
 
 function Shell() {
   const location = useLocation();
@@ -21,6 +24,7 @@ function Shell() {
     );
 
   return (
+    <NotificationProvider>
     <div className="min-h-screen bg-ink text-white">
       <nav className="sticky top-0 z-10 border-b border-white/5 bg-ink/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
@@ -47,9 +51,12 @@ function Shell() {
               Create link
             </Link>
           </div>
-          <span className="hidden text-xs text-muted sm:block">
-            M‑Pesa payments · KES
-          </span>
+          <div className="flex items-center gap-4">
+            <span className="hidden text-xs text-muted sm:block">
+              M‑Pesa payments · KES
+            </span>
+            <NotificationBell />
+          </div>
         </div>
       </nav>
       <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
@@ -60,7 +67,9 @@ function Shell() {
           <Route path="*" element={<Dashboard />} />
         </Routes>
       </main>
+      <ToastNotification />
     </div>
+    </NotificationProvider>
   );
 }
 
